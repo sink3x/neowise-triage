@@ -8,7 +8,11 @@
     body { max-width: 40rem; margin: 2rem auto; padding: 0 1rem; font: 1rem/1.5 system-ui, sans-serif; }
     textarea { box-sizing: border-box; display: block; width: 100%; margin: .5rem 0; padding: .5rem; font: inherit; }
     button { padding: .4rem .8rem; font: inherit; }
-    pre { white-space: pre-wrap; }
+    pre { white-space: pre-wrap; margin: 0; }
+    #message-box[data-kind="manual"] { padding: .5rem .75rem; border-left: 4px solid #c77700; background: #fff6e5; }
+    #message-box[data-kind="invalid"] { color: #b00020; }
+    #message-box:empty { display: none; }
+    [hidden] { display: none; }
   </style>
 </head>
 <body>
@@ -18,18 +22,58 @@
     <textarea id="message" rows="4"></textarea>
     <button type="submit">Разобрать заявку</button>
   </form>
-  <pre id="result" aria-live="polite"></pre>
+  <section aria-live="polite">
+    <p id="message-box" data-kind=""></p>
+    <div id="result" hidden>
+      <p><strong>Тема:</strong> <span id="topic"></span></p>
+      <p><strong>Черновик ответа:</strong></p>
+      <pre id="draft"></pre>
+    </div>
+  </section>
   <script type="module">
+    import { viewFor, PENDING_VIEW } from "/view.mjs";
+
     const form = document.querySelector("form");
+    const button = form.querySelector("button");
+    const messageBox = document.querySelector("#message-box");
     const result = document.querySelector("#result");
+    const topic = document.querySelector("#topic");
+    const draft = document.querySelector("#draft");
+
+    function render(view) {
+      messageBox.dataset.kind = view.kind;
+      messageBox.textContent = view.message;
+      topic.textContent = view.topic;
+      draft.textContent = view.draft;
+      result.hidden = view.kind !== "ready";
+    }
+
+    let current = null;
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      const reply = await fetch("/api/triage", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: document.querySelector("#message").value }),
-      });
-      result.textContent = JSON.stringify(await reply.json(), null, 2);
+      current?.abort();
+      const request = new AbortController();
+      current = request;
+      render(PENDING_VIEW);
+      button.disabled = true;
+
+      let view;
+      try {
+        const reply = await fetch("/api/triage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: document.querySelector("#message").value }),
+          signal: request.signal,
+        });
+        view = viewFor(reply.status, await reply.json().catch(() => null));
+      } catch (error) {
+        if (error.name === "AbortError") return;
+        view = viewFor(0, null);
+      }
+      if (current !== request) return;
+      render(view);
+      button.disabled = false;
     });
   </script>
 </body>
